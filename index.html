@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Plate">
+<title>Plate – protein, fiber and calories</title>
+<meta name="description" content="Daily protein, fiber and calorie tracker with photo meal estimates powered by Gemini.">
+<meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE friendly, precise, kitchen-counter calm
+   IDEA a nutrition-facts label that fills itself in as you eat
+   PICTURE three big progress rings: calories, protein, fiber
+   COLOUR white plate, ink, tomato red for protein, leaf green for fiber
+   TYPE Familjen Grotesk headings + Inter; LAYOUT one column, bottom tab bar */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121413);--card:light-dark(#f4f3ef,#1c1f1d);--ink:light-dark(#151716,#f1f2ee);--mut:light-dark(#5d625f,#a3a9a5);--line:light-dark(#dedcd5,#2e322f);--pro:light-dark(#e2432a,#ff6a4f);--fib:light-dark(#2f8a3c,#5cc36a);--cal:light-dark(#151716,#f1f2ee);--acc:light-dark(#151716,#f1f2ee);--accInk:light-dark(#fff,#121413)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+h1,h2,h3{font-family:"Familjen Grotesk",Inter,sans-serif;line-height:1.1;margin:0;text-wrap:balance}
+h1{font-size:30px}h2{font-size:22px}h3{font-size:17px}
+.wrap{max-width:560px;margin:0 auto;padding:calc(16px + env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left))}
+.mut{color:var(--mut)}.small{font-size:13px}
+button,input,select,textarea{font:inherit;color:inherit}
+.btn{min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);padding:10px 16px;font-weight:600;cursor:pointer}
+.btn.pri{background:var(--acc);color:var(--accInk);border-color:var(--acc)}
+.btn:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--pro);outline-offset:2px}
+input,select,textarea{font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:8px 10px;width:100%}
+label{display:block;font-size:13px;color:var(--mut);margin-bottom:4px}
+.card{background:var(--card);border-radius:18px;padding:16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:14px}
+.rings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:14px}
+.ring{text-align:center}.ring svg{width:100%;max-width:150px;aspect-ratio:1;display:block;margin:0 auto}
+.ring .v{font-family:"Familjen Grotesk",sans-serif;font-size:clamp(18px,5.5vw,26px);font-weight:700;white-space:nowrap}
+.ring .g{font-size:13px;color:var(--mut);white-space:nowrap}
+.ring .n{font-size:14px;font-weight:600;margin-top:2px}
+.ring circle{transition:stroke-dashoffset .6s ease}
+.adds{display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:18px}
+.snap{display:flex;align-items:center;justify-content:center;gap:8px;min-height:56px;font-size:17px}
+.macros{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;margin:-4px 0 16px}
+.macros b{font-weight:600}
+.meal{border-top:1px solid var(--line);padding:12px 0}
+.meal .h{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.meal .k{white-space:nowrap;font-weight:600}
+.meal .s{font-size:13px;color:var(--mut)}
+.meal .x{background:none;border:0;color:var(--mut);min-height:36px;padding:0 4px;cursor:pointer;font-size:13px;text-decoration:underline}
+.empty{padding:20px 0;color:var(--mut)}
+.banner{background:var(--card);border-radius:14px;padding:14px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+</style>
+<section id="v-today">
+  <div class="top"><h1>Today</h1><span class="mut small" id="dateLbl"></span></div>
+  <div class="banner" id="setupBanner" hidden><span>Set up your goals to get your protein and fiber targets.</span><button class="btn pri" data-go="goals">Set up</button></div>
+  <div class="rings" id="rings"></div>
+  <div class="macros mut" id="macros"></div>
+  <div class="adds">
+    <button class="btn pri snap" id="snapBtn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Snap a meal</button>
+    <button class="btn" id="manualBtn">Type it in</button>
+  </div>
+  <input type="file" id="fileIn" accept="image/*" capture="environment" hidden>
+  <h2 style="margin-bottom:4px">Meals</h2>
+  <div id="meals"></div>
+  <p class="mut small" style="margin-top:18px">Photo estimates are approximate (often within 20–30%). Correct portions before logging for better numbers. This isn't medical advice.</p>
+</section>
+
+<style>
+.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.form .full{grid-column:1/-1}
+.res{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:16px 0}
+.res div{background:var(--bg);border-radius:12px;padding:10px;text-align:center}
+.res b{display:block;font-family:"Familjen Grotesk",sans-serif;font-size:24px}
+.why{font-size:14px;color:var(--mut)}.why p{margin:6px 0}
+.seg{display:flex;gap:6px;flex-wrap:wrap}.seg button{flex:1}
+.seg button[aria-pressed=true]{background:var(--acc);color:var(--accInk);border-color:var(--acc)}
+</style>
+<section id="v-goals" hidden>
+  <div class="top"><h1>Your goals</h1></div>
+  <form id="goalForm" class="card form">
+    <div class="full"><label>Sex (for the energy formula)</label><div class="seg" id="sexSeg"><button type="button" class="btn" data-v="f">Female</button><button type="button" class="btn" data-v="m">Male</button><button type="button" class="btn" data-v="x">Prefer not to say</button></div></div>
+    <div><label for="age">Age</label><input id="age" type="number" inputmode="numeric" min="14" max="100" required></div>
+    <div><label for="units">Units</label><select id="units"><option value="metric">kg / cm</option><option value="imp">lb / ft·in</option></select></div>
+    <div><label for="wt" id="wtL">Weight (kg)</label><input id="wt" type="number" inputmode="decimal" step="0.1" required></div>
+    <div id="htM"><label for="ht">Height (cm)</label><input id="ht" type="number" inputmode="decimal"></div>
+    <div id="htI" hidden style="grid-template-columns:1fr 1fr;gap:6px"><div><label for="ft">ft</label><input id="ft" type="number" inputmode="numeric"></div><div><label for="inch">in</label><input id="inch" type="number" inputmode="numeric"></div></div>
+    <div class="full"><label for="act">Activity</label><select id="act">
+      <option value="1.2">Mostly sitting, little exercise</option>
+      <option value="1.375">Light: exercise 1–3 days a week</option>
+      <option value="1.55">Moderate: exercise 3–5 days a week</option>
+      <option value="1.725">Very active: hard training 6–7 days</option>
+      <option value="1.9">Athlete or physical job + training</option></select></div>
+    <div class="full"><label for="goal">Goal</label><select id="goal">
+      <option value="maintain">Maintain weight</option>
+      <option value="lose">Lose fat gradually</option>
+      <option value="muscle">Build muscle</option></select></div>
+    <div class="full res" id="calc"></div>
+    <div class="full why" id="why"></div>
+    <details class="full"><summary style="min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600">Set my own numbers instead</summary>
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px">
+        <div><label for="oK">Calories</label><input id="oK" type="number" inputmode="numeric" placeholder="auto"></div>
+        <div><label for="oP">Protein g</label><input id="oP" type="number" inputmode="numeric" placeholder="auto"></div>
+        <div><label for="oF">Fiber g</label><input id="oF" type="number" inputmode="numeric" placeholder="auto"></div>
+      </div></details>
+    <button class="btn pri full" type="submit">Save goals</button>
+    <p class="full mut small" id="savedMsg" aria-live="polite" style="margin:0"></p>
+  </form>
+  <h2 style="margin:24px 0 10px">Photo recognition (Gemini)</h2>
+  <form id="aiForm" class="card form">
+    <div class="full"><label for="gkey">Gemini API key</label><input id="gkey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your key"></div>
+    <div class="full"><label for="gmodel">Model</label><input id="gmodel" list="models" autocapitalize="off" spellcheck="false" placeholder="gemini-3.8-flash">
+      <datalist id="models"><option value="gemini-3.8-flash"><option value="gemini-3.7-flash"><option value="gemini-3.5-flash-lite"></datalist></div>
+    <div class="full row"><button class="btn pri" type="submit">Save</button><button class="btn" type="button" id="testKey">Test key</button></div>
+    <p class="full mut small" id="aiMsg" aria-live="polite" style="margin:0">Get a key at aistudio.google.com → Get API key. The key is stored only on this phone and sent only to Google.<br><br><b>Photos are never saved.</b> A photo is used once for the estimate, then discarded. Only the meal's foods and nutrition numbers are kept. Each request asks Google not to store it.</p>
+  </form>
+  <h2 style="margin:24px 0 10px">Backup</h2>
+  <div class="card">
+    <p class="small mut" style="margin:0 0 10px">Your goals and meals are saved only on this device. Export a backup now and then, or to move to a new phone.</p>
+    <div class="row"><button class="btn" id="expBtn">Export backup</button><button class="btn" id="impBtn">Import backup</button></div>
+    <input type="file" id="impIn" accept="application/json,.json" hidden>
+    <p class="small mut" id="bkMsg" aria-live="polite" style="margin:10px 0 0"></p>
+  </div>
+</section>
+
+<style>
+.fig{position:relative;min-height:220px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.fig.cal{min-height:0;aspect-ratio:53/9.5}
+.seg.sm button{min-height:40px;padding:6px 10px;font-size:14px}
+.kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0}
+.kpi{background:var(--card);border-radius:14px;padding:12px}
+.kpi b{display:block;font-family:"Familjen Grotesk",sans-serif;font-size:clamp(22px,6vw,28px);line-height:1.1;white-space:nowrap}
+.kpi span{font-size:13px;color:var(--mut)}
+.sec{margin:22px 0 10px}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--mut);margin-top:8px;align-items:center}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:5px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-size:12px;color:var(--mut);font-weight:600}
+.scroll{overflow-x:auto}
+.foods{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.foods ol{margin:6px 0 0;padding-left:20px;font-size:14px}.foods li{margin:3px 0}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mut)}.stack td:first-child{font-weight:600}.foods{grid-template-columns:1fr}}
+</style>
+<section id="v-hist" hidden>
+  <div class="top"><h1>Stats</h1><span class="mut small" id="statSub"></span></div>
+  <div class="seg sm" id="rangeSeg"><button class="btn" data-r="7">7 days</button><button class="btn" data-r="30">30 days</button><button class="btn" data-r="90">90 days</button><button class="btn" data-r="365">Year</button></div>
+  <div class="kpis" id="kpis"></div>
+  <div class="card">
+    <div class="seg sm" id="metSeg"><button class="btn" data-m="kcal">Calories</button><button class="btn" data-m="protein">Protein</button><button class="btn" data-m="fiber">Fiber</button></div>
+    <div class="fig" style="margin-top:10px"><svg id="chart" role="img" aria-label="Daily intake chart"></svg></div>
+    <p class="small mut" id="chartNote" style="margin:6px 0 0"></p>
+  </div>
+  <h2 class="sec">Goal calendar</h2>
+  <div class="card"><div class="fig cal"><svg id="cal" role="img" aria-label="Calendar of the past year showing which goals were met each day"></svg></div>
+    <div class="legend"><span><i style="background:var(--line)"></i>Not logged</span><span><i style="background:color-mix(in srgb,var(--fib) 22%,var(--card))"></i>Logged</span><span><i style="background:color-mix(in srgb,var(--fib) 58%,var(--card))"></i>1 goal met</span><span><i style="background:var(--fib)"></i>Protein + fiber met</span></div></div>
+  <h2 class="sec">By month</h2>
+  <p class="small mut" style="margin:-4px 0 8px">Daily averages on logged days. P/F met = share of days protein / fiber goal was met.</p>
+  <div id="monthsWrap"></div>
+  <h2 class="sec">Where your protein and fiber came from</h2>
+  <div class="foods" id="foods"></div>
+  <p class="small mut" id="store" style="margin-top:18px"></p>
+</section>
+</div>
+
+<style>
+nav{position:fixed;inset:auto 0 0 0;background:var(--bg);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(3,1fr);padding-bottom:env(safe-area-inset-bottom);z-index:5}
+nav button{background:none;border:0;min-height:60px;font-weight:600;color:var(--mut);cursor:pointer;font-size:14px}
+nav button[aria-current=page]{color:var(--ink);box-shadow:inset 0 3px 0 var(--pro)}
+.sheet{position:fixed;inset:0;background:rgb(0 0 0/.45);z-index:10;display:flex;align-items:flex-end;justify-content:center}
+.sheet>div{background:var(--bg);width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom))}
+.prev{width:100%;max-height:240px;object-fit:cover;border-radius:14px;display:block;margin:10px 0}
+.item{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;padding:10px 0;border-top:1px solid var(--line)}
+.item .nm{grid-column:1/-2}.item .rm{grid-column:-2/-1;align-self:end}
+.item label{font-size:12px}
+.item input{padding:6px 8px}
+.spin{display:inline-block;width:18px;height:18px;border:3px solid var(--line);border-top-color:var(--pro);border-radius:50%;animation:sp 1s linear infinite;vertical-align:-3px;margin-right:8px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+</style>
+<nav aria-label="Sections"><button data-go="today" aria-current="page">Today</button><button data-go="goals">Settings</button><button data-go="hist">Stats</button></nav>
+
+<div class="sheet" id="sheet" hidden><div role="dialog" aria-modal="true" aria-labelledby="shT">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2 id="shT">Add a meal</h2><button class="btn" id="shClose">Close</button></div>
+  <img class="prev" id="prev" alt="Your meal photo" hidden>
+  <div id="noteBox"><label for="note" style="margin-top:10px">Anything the photo can't show? (optional)</label>
+    <textarea id="note" rows="2" placeholder="e.g. about 200 g of rice, cooked in olive oil, half eaten"></textarea>
+    <div class="row" style="margin-top:10px"><button class="btn pri" id="anaBtn">Estimate nutrition</button></div></div>
+  <p id="status" class="small" aria-live="polite"></p>
+  <div id="editor" hidden>
+    <label for="mName">Meal name</label><input id="mName">
+    <div id="items"></div>
+    <div class="row" style="margin-top:8px"><button class="btn" id="addItem">+ Add item</button></div>
+    <p class="small mut" id="tot"></p>
+    <button class="btn pri" style="width:100%" id="saveMeal">Add to today</button>
+  </div>
+</div></div>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=v=>{const n=parseFloat(v);return isFinite(n)&&n>=0?n:0};
+const r0=n=>Math.round(n);
+const dkey=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const today=()=>dkey(new Date());
+let profile=null, day={meals:[]}, dayKey=today();
+const keyOK=()=>!!local.get('gkey');
+
+/* ---------- storage: this device only ---------- */
+const local={get(k){try{return JSON.parse(localStorage.getItem('plate:'+k))}catch(e){return null}},set(k,v){try{localStorage.setItem('plate:'+k,JSON.stringify(v))}catch(e){}}};
+const queues={};
+function save(k,v){local.set(k,v)}
+async function load(k){
+  return local.get(k);
+}
+
+/* ---------- goals ---------- */
+function calcGoals(p){
+  const w=p.wt,h=p.ht,a=p.age;
+  const s=p.sex==='m'?5:p.sex==='f'?-161:-78;
+  const bmr=10*w+6.25*h-5*a+s, tdee=bmr*p.act;
+  let kcal=tdee, floor=p.sex==='m'?1500:p.sex==='f'?1200:1350;
+  if(p.goal==='lose')kcal=Math.max(tdee-500,floor);
+  if(p.goal==='muscle')kcal=tdee+250;
+  const bmi=w/((h/100)**2), ideal=25*(h/100)**2;
+  const refW=bmi>=30?ideal+.25*(w-ideal):w;
+  let perKg={1.2:1.0,1.375:1.2,1.55:1.4,1.725:1.6,1.9:1.8}[p.act]||1.2;
+  if(p.goal==='lose')perKg=Math.max(perKg,1.6);
+  if(p.goal==='muscle')perKg=Math.max(perKg,1.8);
+  const prot=refW*perKg;
+  const fib=Math.min(45,Math.max(21,14*kcal/1000));
+  const g={kcal:r0(kcal/10)*10,protein:r0(prot),fiber:r0(fib),perKg,refW:r0(refW),bmi,tdee:r0(tdee)};
+  if(p.oK)g.kcal=p.oK;if(p.oP)g.protein=p.oP;if(p.oF)g.fiber=p.oF;
+  g.fat=r0(g.kcal*.3/9);g.carbs=r0(Math.max(0,g.kcal-g.protein*4-g.fat*9)/4);
+  return g;
+}
+const goals=()=>profile?calcGoals(profile):{kcal:2000,protein:90,fiber:28,fat:67,carbs:250};
+
+/* ---------- today view ---------- */
+function totals(meals){const t={kcal:0,protein:0,fiber:0,carbs:0,fat:0};for(const m of meals)for(const i of m.items){t.kcal+=num(i.kcal);t.protein+=num(i.protein);t.fiber+=num(i.fiber);t.carbs+=num(i.carbs);t.fat+=num(i.fat)}return t}
+function ring(val,goal,color,name,unit){
+  const R=42,C=2*Math.PI*R,pct=goal?Math.min(val/goal,1):0,left=goal-val;
+  return `<div class="ring"><svg viewBox="0 0 100 100" role="img" aria-label="${name}: ${r0(val)} of ${goal} ${unit}"><circle cx="50" cy="50" r="${R}" fill="none" stroke="var(--line)" stroke-width="9"/><circle cx="50" cy="50" r="${R}" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-pct)}" transform="rotate(-90 50 50)"/><text x="50" y="47" text-anchor="middle" font-size="19" font-weight="700" fill="var(--ink)" font-family="Familjen Grotesk,sans-serif">${r0(val)}</text><text x="50" y="64" text-anchor="middle" font-size="10" fill="var(--mut)">of ${goal}${unit==='kcal'?'':' g'}</text></svg><div class="n">${name}</div><div class="g">${left>0?r0(left)+(unit==='kcal'?' kcal':' g')+' to go':'Goal reached'}</div></div>`;
+}
+function renderToday(){
+  if(dayKey!==today()){dayKey=today();loadDay()}
+  const g=goals(),t=totals(day.meals);
+  $('#dateLbl').textContent=new Date().toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'short'});
+  $('#setupBanner').hidden=!!profile;
+  $('#rings').innerHTML=ring(t.kcal,g.kcal,'var(--cal)','Calories','kcal')+ring(t.protein,g.protein,'var(--pro)','Protein','g')+ring(t.fiber,g.fiber,'var(--fib)','Fiber','g');
+  $('#macros').innerHTML=`<span>Carbs <b>${r0(t.carbs)}</b> / ${g.carbs} g</span><span>Fat <b>${r0(t.fat)}</b> / ${g.fat} g</span>`;
+  $('#meals').innerHTML=day.meals.length?day.meals.slice().reverse().map(m=>{const s=totals([m]);return `<div class="meal"><div class="h"><h3>${esc(m.name)}</h3><span class="k">${r0(s.kcal)} kcal</span></div><div class="s">${esc(new Date(m.t).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}))} · Protein ${r0(s.protein)} g · Fiber ${r0(s.fiber)} g · Carbs ${r0(s.carbs)} g · Fat ${r0(s.fat)} g</div><div class="s">${m.items.map(i=>esc(i.name)+(i.portion?' ('+esc(i.portion)+')':'')).join(', ')}</div><button class="x" data-edit="${esc(m.id)}">Edit</button> <button class="x" data-del="${esc(m.id)}">Remove</button></div>`}).join(''):'<p class="empty">Nothing logged yet today. Snap your first meal.</p>';
+}
+async function loadDay(){const d=await load('d_'+dayKey);day=d&&Array.isArray(d.meals)?{date:dayKey,goals:d.goals,meals:d.meals.map(m=>({...m,items:[...m.items]}))}:{date:dayKey,meals:[]};renderToday()}
+
+$('#meals').addEventListener('click',e=>{
+  const del=e.target.closest('[data-del]'),ed=e.target.closest('[data-edit]');
+  if(del){const id=del.dataset.del;const m=day.meals.find(x=>x.id===id);if(!m)return;
+    if(del.dataset.sure){day.meals=day.meals.filter(x=>x.id!==id);save('d_'+dayKey,day);renderToday()}else{del.dataset.sure=1;del.textContent='Tap again to remove'}}
+  if(ed){const m=day.meals.find(x=>x.id===ed.dataset.edit);if(m)openSheet({edit:m})}
+});
+
+/* ---------- add-meal sheet ---------- */
+let photo=null, editing=null, cur=[], prevURL=null;
+// The photo lives only in memory while this panel is open. It is never written to storage or backups.
+function clearPreview(){if(prevURL){URL.revokeObjectURL(prevURL);prevURL=null}$('#prev').removeAttribute('src');$('#prev').hidden=true}
+function openSheet(o={}){
+  editing=o.edit||null;photo=o.photo||null;
+  $('#sheet').hidden=false;$('#status').textContent='';$('#note').value='';
+  clearPreview();$('#prev').hidden=!photo;if(photo){prevURL=URL.createObjectURL(photo);$('#prev').src=prevURL}
+  $('#shT').textContent=editing?'Edit meal':photo?'Your meal':'Add a meal';
+  $('#noteBox').hidden=!!editing;
+  $('#anaBtn').textContent=photo?'Estimate from photo':'Estimate from description';
+  $('#anaBtn').hidden=!keyOK();
+  $('label[for=note]').textContent=photo?"Anything the photo can't show? (optional)":'Describe what you ate';
+  if(editing){cur=editing.items.map(i=>({...i}));$('#mName').value=editing.name;showEditor()}
+  else if(o.blank||!keyOK()){cur=[{name:'',portion:'',kcal:'',protein:'',fiber:'',carbs:'',fat:''}];$('#mName').value='';showEditor()}
+  else $('#editor').hidden=true;
+  if(!keyOK()&&!editing)$('#status').innerHTML='Add your Gemini API key in <b>Settings</b> to get automatic estimates. For now, enter the numbers yourself.';
+}
+function closeSheet(){$('#sheet').hidden=true;photo=null;editing=null;clearPreview();$('#fileIn').value=''}
+$('#shClose').onclick=closeSheet;
+$('#sheet').addEventListener('click',e=>{if(e.target.id==='sheet')closeSheet()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#sheet').hidden)closeSheet()});
+const F=[['kcal','kcal'],['protein','Protein g'],['fiber','Fiber g'],['carbs','Carbs g'],['fat','Fat g']];
+function showEditor(){
+  $('#editor').hidden=false;
+  $('#items').innerHTML=cur.map((it,i)=>`<div class="item" data-i="${i}"><div class="nm"><label>Food</label><input data-f="name" value="${esc(it.name)}" placeholder="e.g. grilled chicken"></div><div class="nm" style="grid-column:-2/-1"><label>Portion</label><input data-f="portion" value="${esc(it.portion)}" placeholder="150 g"></div>${F.map(([f,l])=>`<div><label>${l}</label><input data-f="${f}" type="number" inputmode="decimal" step="any" value="${esc(it[f])}"></div>`).join('')}<div style="grid-column:1/-1;text-align:right"><button class="x btn" style="min-height:36px;padding:4px 10px" data-rm="${i}">Remove item</button></div></div>`).join('');
+  updTot();
+}
+function updTot(){const t=totals([{items:cur}]);$('#tot').textContent=`Total: ${r0(t.kcal)} kcal · Protein ${r0(t.protein)} g · Fiber ${r0(t.fiber)} g · Carbs ${r0(t.carbs)} g · Fat ${r0(t.fat)} g`}
+$('#items').addEventListener('input',e=>{const row=e.target.closest('[data-i]');if(!row)return;cur[+row.dataset.i][e.target.dataset.f]=e.target.value;updTot()});
+$('#items').addEventListener('click',e=>{const b=e.target.closest('[data-rm]');if(b){cur.splice(+b.dataset.rm,1);showEditor()}});
+$('#addItem').onclick=()=>{cur.push({name:'',portion:'',kcal:'',protein:'',fiber:'',carbs:'',fat:''});showEditor()};
+$('#saveMeal').onclick=()=>{
+  const items=cur.filter(i=>i.name.trim()||num(i.kcal)).map(i=>({name:i.name.trim()||'Food',portion:String(i.portion||'').trim(),kcal:num(i.kcal),protein:num(i.protein),fiber:num(i.fiber),carbs:num(i.carbs),fat:num(i.fat)}));
+  if(!items.length){$('#status').textContent='Add at least one food first.';return}
+  const name=$('#mName').value.trim()||items.map(i=>i.name).slice(0,2).join(' & ');
+  if(editing){Object.assign(editing,{name,items})}else day.meals.push({id:'m'+Date.now(),t:Date.now(),name,items,src:photo?'photo':'manual'});
+  {const g=goals();day.goals={kcal:g.kcal,protein:g.protein,fiber:g.fiber}}
+  save('d_'+dayKey,day);closeSheet();renderToday();
+};
+
+async function shrink(file){
+  const url=URL.createObjectURL(file);
+  try{const img=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=url});
+    const m=1280,s=Math.min(1,m/Math.max(img.width,img.height)),c=document.createElement('canvas');
+    c.width=r0(img.width*s);c.height=r0(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    return await new Promise(ok=>c.toBlob(b=>ok(b||file),'image/jpeg',.85));
+  }catch(e){return file}finally{URL.revokeObjectURL(url)}
+}
+$('#snapBtn').onclick=()=>{if(!keyOK()){openSheet({});return}$('#fileIn').value='';$('#fileIn').click()};
+$('#manualBtn').onclick=()=>openSheet({});
+$('#fileIn').onchange=async e=>{const f=e.target.files[0];if(!f)return;const small=await shrink(f);e.target.value='';openSheet({photo:small})};
+
+const PROMPT=`You are a careful nutrition estimator. Identify every distinct food and drink in the meal, estimate each portion in grams or ml from visual cues (plate size, cutlery, hands) and any notes, then estimate nutrition per item. Count visible oils, sauces and dressings as separate items. Use typical values from USDA/standard food tables.
+Reply with ONLY JSON, no prose, in this shape:
+{"meal":"short meal name","items":[{"name":"food","portion":"150 g","kcal":0,"protein":0,"fiber":0,"carbs":0,"fat":0}],"note":"one short sentence on the main assumptions"}
+Numbers are grams except kcal. If there is no food, return {"meal":"","items":[],"note":"No food found."}`;
+async function b64(blob){const buf=new Uint8Array(await blob.arrayBuffer());let s='';for(let i=0;i<buf.length;i+=32768)s+=String.fromCharCode.apply(null,buf.subarray(i,i+32768));return btoa(s)}
+async function gemini(prompt,img,signal){
+  const key=local.get('gkey'),model=(local.get('gmodel')||'gemini-3.8-flash').trim();
+  const parts=[{text:prompt}];if(img)parts.push({inline_data:{mime_type:img.type||'image/jpeg',data:await b64(img)}});
+  const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',signal,headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json'},store:false})});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok){const e=new Error('gemini');e.status=r.status;e.msg=j.error&&j.error.message;throw e}
+  return ((j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[]).map(p=>p.text||'').join('');
+}
+let busy=null;
+$('#anaBtn').onclick=async()=>{
+  const note=$('#note').value.trim();
+  if(!photo&&!note){$('#status').textContent='Describe what you ate first.';return}
+  if(busy)return;busy=new AbortController();
+  $('#anaBtn').disabled=true;$('#status').innerHTML='<span class="spin"></span>Estimating…';
+  try{
+    const input=PROMPT+(note?`\nNotes from the user: ${note}`:'')+(photo?'\nThe meal photo is attached.':'\nThere is no photo; use the description.');
+    const text=await gemini(input,photo,busy.signal);
+    const m=(text||'').match(/\{[\s\S]*\}/);const out=m?JSON.parse(m[0]):null;
+    if(!out||!Array.isArray(out.items)||!out.items.length){$('#status').textContent=out&&out.note?out.note:"Couldn't spot any food. Try another photo or type it in.";if(!out||!out.items)openSheet({blank:true,photo});return}
+    cur=out.items.map(i=>({name:String(i.name||''),portion:String(i.portion||''),kcal:r0(num(i.kcal)),protein:r0(num(i.protein)*10)/10,fiber:r0(num(i.fiber)*10)/10,carbs:r0(num(i.carbs)),fat:r0(num(i.fat)*10)/10}));
+    $('#mName').value=String(out.meal||'');
+    $('#status').textContent=(out.note?String(out.note)+' ':'')+'Check the portions, then add it.';
+    showEditor();
+  }catch(e){
+    $('#status').textContent=e&&e.status===429?'Gemini says too many requests (or your quota is used up). Wait a minute and try again, or type it in.':e&&(e.status===400||e.status===401||e.status===403)?'Gemini rejected the request: '+(e.msg||'check your API key and model in Settings')+'.':e&&e.status===404?'That Gemini model was not found. Pick another model in Settings.':navigator.onLine===false?"You're offline. Type it in for now.":"That didn't work. Try again or type it in.";
+    if(!$('#editor').hidden)return;cur=[{name:'',portion:'',kcal:'',protein:'',fiber:'',carbs:'',fat:''}];showEditor();
+  }finally{busy=null;$('#anaBtn').disabled=false}
+};
+
+/* ---------- goals form ---------- */
+let sex='f';
+function setSex(v){sex=v;document.querySelectorAll('#sexSeg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v))}
+$('#sexSeg').onclick=e=>{const b=e.target.closest('button');if(b){setSex(b.dataset.v);preview()}};
+function readForm(){
+  const imp=$('#units').value==='imp';
+  const wt=num($('#wt').value)*(imp?.4536:1);
+  const ht=imp?(num($('#ft').value)*12+num($('#inch').value))*2.54:num($('#ht').value);
+  return {sex,age:num($('#age').value),wt,ht,units:$('#units').value,act:parseFloat($('#act').value),goal:$('#goal').value,oK:num($('#oK').value)||0,oP:num($('#oP').value)||0,oF:num($('#oF').value)||0};
+}
+function preview(){
+  const p=readForm();
+  if(!(p.age>=14&&p.wt>30&&p.ht>120)){$('#calc').innerHTML='';$('#why').innerHTML='<p>Fill in age, weight and height to see your targets.</p>';return}
+  const g=calcGoals(p);
+  $('#calc').innerHTML=`<div><b>${g.kcal}</b><span class="small mut">kcal</span></div><div><b style="color:var(--pro)">${g.protein} g</b><span class="small mut">protein</span></div><div><b style="color:var(--fib)">${g.fiber} g</b><span class="small mut">fiber</span></div>`;
+  $('#why').innerHTML=`<p><b>Calories:</b> your estimated daily burn is about ${g.tdee} kcal (Mifflin–St Jeor formula × activity).${p.goal==='lose'?' A 500 kcal deficit gives roughly 0.5 kg a week, without going below a safe floor.':p.goal==='muscle'?' A small 250 kcal surplus supports muscle gain with little fat gain.':''}</p><p><b>Protein:</b> ${g.perKg.toFixed(1)} g per kg of ${g.refW!==r0(p.wt)?'adjusted ':''}body weight (${g.refW} kg), based on your activity${p.goal!=='maintain'?' and goal':''}.</p><p><b>Fiber:</b> 14 g per 1,000 kcal, the standard dietary-guideline rate. Increase fiber gradually and drink plenty of water.</p>${g.bmi<18.5&&p.goal==='lose'?'<p><b>Note:</b> your BMI is under 18.5, so weight loss isn\'t recommended. Consider talking to a doctor.</p>':''}`;
+}
+$('#goalForm').addEventListener('input',preview);
+$('#units').onchange=()=>{const imp=$('#units').value==='imp';$('#htM').hidden=imp;$('#htI').hidden=!imp;$('#wtL').textContent=imp?'Weight (lb)':'Weight (kg)';preview()};
+$('#goalForm').onsubmit=e=>{e.preventDefault();const p=readForm();
+  if(!(p.age>=14&&p.wt>30&&p.ht>120)){$('#savedMsg').textContent='Please check age, weight and height.';return}
+  profile=p;save('profile',profile);if(day.meals.length){const g=goals();day.goals={kcal:g.kcal,protein:g.protein,fiber:g.fiber};save('d_'+dayKey,day)}$('#savedMsg').textContent='Saved. Your rings now use these targets.';renderToday()};
+function fillForm(){
+  if(!profile){setSex('f');preview();return}
+  const p=profile,imp=p.units==='imp';setSex(p.sex);$('#units').value=p.units||'metric';$('#units').onchange();
+  $('#age').value=p.age;$('#wt').value=imp?(p.wt/.4536).toFixed(1):p.wt.toFixed(1);
+  if(imp){const tin=p.ht/2.54;$('#ft').value=Math.floor(tin/12);$('#inch').value=r0(tin%12)}else $('#ht').value=r0(p.ht);
+  $('#act').value=String(p.act);$('#goal').value=p.goal;$('#oK').value=p.oK||'';$('#oP').value=p.oP||'';$('#oF').value=p.oF||'';preview();
+}
+
+/* ---------- gemini settings + backup ---------- */
+function fillAI(){$('#gkey').value=local.get('gkey')||'';$('#gmodel').value=local.get('gmodel')||'gemini-3.8-flash'}
+$('#aiForm').onsubmit=e=>{e.preventDefault();local.set('gkey',$('#gkey').value.trim());local.set('gmodel',$('#gmodel').value.trim()||'gemini-3.8-flash');$('#aiMsg').textContent=keyOK()?'Saved. Snap a meal to try it.':'Key removed. Photo estimates are off.'};
+$('#testKey').onclick=async()=>{local.set('gkey',$('#gkey').value.trim());local.set('gmodel',$('#gmodel').value.trim()||'gemini-3.8-flash');
+  if(!keyOK()){$('#aiMsg').textContent='Paste a key first.';return}
+  $('#aiMsg').innerHTML='<span class="spin"></span>Testing…';
+  try{await gemini('Reply with {"ok":true}',null);$('#aiMsg').textContent='It works. Saved.'}
+  catch(e){$('#aiMsg').textContent='Not working: '+(e.msg||('error '+(e.status||'connecting to Google')))}};
+$('#expBtn').onclick=()=>{const out={app:'plate',v:1,exported:new Date().toString(),data:{}};
+  try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('plate:')&&k!=='plate:gkey')out.data[k.slice(6)]=JSON.parse(localStorage.getItem(k))}}catch(e){}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(out)],{type:'application/json'}));a.download='plate-backup-'+today()+'.json';document.body.appendChild(a);a.click();a.remove();
+  $('#bkMsg').textContent='Backup created ('+Object.keys(out.data).length+' items). Your API key is not included.'};
+$('#impBtn').onclick=()=>{$('#impIn').value='';$('#impIn').click()};
+$('#impIn').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+  try{const j=JSON.parse(await f.text());if(j.app!=='plate'||!j.data)throw 0;
+    let n=0;for(const [k,v] of Object.entries(j.data)){if(k==='gkey')continue;local.set(k,v);n++}
+    profile=local.get('profile');await loadDay();fillForm();$('#bkMsg').textContent='Imported '+n+' items.'}
+  catch(err){$('#bkMsg').textContent="That file isn't a Plate backup."}};
+
+/* ---------- stats dashboard ---------- */
+let range=30, metric='kcal';
+const HIT=.9; // a protein or fiber goal counts as met at 90% or more
+function allDays(){const m={};try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.startsWith('plate:d_')){try{const v=JSON.parse(localStorage.getItem(k));if(v&&Array.isArray(v.meals))m[k.slice(8)]=v}catch(e){}}}}catch(e){}m[dayKey]=day;return m}
+function dayInfo(d,gNow){const t=totals(d?d.meals:[]),g=(d&&d.goals)||gNow;const logged=t.kcal>0;
+  return {t,g,logged,pHit:logged&&t.protein>=g.protein*HIT,fHit:logged&&t.fiber>=g.fiber*HIT,kOk:logged&&Math.abs(t.kcal-g.kcal)<=g.kcal*.1}}
+function daysBack(n){const out=[];for(let i=n-1;i>=0;i--){const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()-i);out.push(d)}return out}
+const fmtD=d=>d.toLocaleDateString(undefined,{day:'numeric',month:'short'});
+function renderHist(){
+  const gNow=goals(),all=allDays();
+  document.querySelectorAll('#rangeSeg button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.r===range));
+  document.querySelectorAll('#metSeg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===metric));
+  const ds=daysBack(range).map(d=>({d,k:dkey(d),...dayInfo(all[dkey(d)],gNow)}));
+  const L=ds.filter(x=>x.logged),n=L.length,avg=f=>n?L.reduce((s,x)=>s+x.t[f],0)/n:0,pct=f=>n?r0(L.filter(f).length/n*100)+'%':'–';
+  // streaks of days meeting protein + fiber
+  const yr=daysBack(400).map(d=>dayInfo(all[dkey(d)],gNow));let cur=0,best=0,run=0;
+  for(const x of yr){run=x.pHit&&x.fHit?run+1:0;best=Math.max(best,run)}
+  for(let i=yr.length-1;i>=0;i--){const x=yr[i];if(i===yr.length-1&&!(x.pHit&&x.fHit))continue;if(x.pHit&&x.fHit)cur++;else break}
+  $('#statSub').textContent=n+' of '+range+' days logged';
+  const kpi=(v,l)=>`<div class="kpi"><b>${v}</b><span>${l}</span></div>`;
+  $('#kpis').innerHTML=n?kpi(r0(avg('protein'))+' g','avg protein · goal '+gNow.protein+' g')+kpi(r0(avg('fiber'))+' g','avg fiber · goal '+gNow.fiber+' g')+kpi(r0(avg('kcal')),'avg calories · goal '+gNow.kcal)+kpi(cur+' day'+(cur===1?'':'s'),'current streak · best '+best)+kpi(pct(x=>x.pHit),'days protein goal met')+kpi(pct(x=>x.fHit),'days fiber goal met')
+    :`<div class="kpi" style="grid-column:1/-1"><span>No meals logged in this period yet. Your averages, hit rates and streaks will show here.</span></div>`;
+  drawChart(ds,gNow);drawCal(all,gNow);renderMonths(all,gNow);renderFoods(ds.map(x=>all[x.k]).filter(Boolean));
+  let bytes=0,cnt=0;try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('plate:')){bytes+=(localStorage.getItem(k)||'').length;if(k.startsWith('plate:d_'))cnt++}}}catch(e){}
+  $('#store').textContent=`${cnt} day${cnt===1?'':'s'} stored on this phone (${(bytes/1024).toFixed(0)} KB). A year of meals takes about 1 MB, well within the phone's limit. "Met" means at least 90% of the goal. Export a backup from Settings now and then.`;
+}
+let lastDs=null,lastG=null;
+function drawChart(ds,g){lastDs=ds;lastG=g;const s=$('#chart'),W=s.clientWidth,H=s.clientHeight;if(!W)return;
+  const col={kcal:'var(--cal)',protein:'var(--pro)',fiber:'var(--fib)'}[metric],unit=metric==='kcal'?' kcal':' g';
+  let pts=ds.map(x=>({lab:x.d,v:x.logged?x.t[metric]:null,goal:x.g[metric]}));let weekly=false;
+  if(ds.length>120){weekly=true;const w=[];for(let i=0;i<ds.length;i+=7){const ch=ds.slice(i,i+7),lg=ch.filter(x=>x.logged);w.push({lab:ch[0].d,v:lg.length?lg.reduce((s,x)=>s+x.t[metric],0)/lg.length:null,goal:ch[ch.length-1].g[metric]})}pts=w}
+  const pl=W<420?30:40,pb=22,pt=10,iw=W-pl-6,ih=H-pb-pt;
+  const mx=Math.max(1,...pts.map(p=>Math.max(p.v||0,p.goal)))*1.1,y=v=>pt+ih-v/mx*ih,bw=iw/pts.length;
+  const step=mx>2000?1000:mx>800?250:mx>200?50:mx>80?20:10;let o='';
+  for(let v=0;v<=mx;v+=step)o+=`<line x1="${pl}" x2="${W-6}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${pl-5}" y="${y(v)+4}" text-anchor="end" font-size="11" fill="var(--mut)">${v>=1000?v/1000+'k':v}</text>`;
+  pts.forEach((p,i)=>{if(p.v!=null){const h=Math.max(1,ih-(y(p.v)-pt));o+=`<rect x="${pl+i*bw+bw*.15}" y="${y(p.v)}" width="${Math.max(1,bw*.7)}" height="${h}" rx="${Math.min(3,bw*.3)}" fill="${col}"><title>${esc(fmtD(p.lab))}: ${r0(p.v)}${unit}</title></rect>`}});
+  let gp='';pts.forEach((p,i)=>{gp+=(i?'L':'M')+(pl+i*bw).toFixed(1)+','+y(p.goal).toFixed(1)+'H'+(pl+(i+1)*bw).toFixed(1)});
+  o+=`<path d="${gp}" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+  const nl=W<420?3:5;for(let j=0;j<nl;j++){const i=Math.round(j*(pts.length-1)/(nl-1));o+=`<text x="${Math.min(W-30,Math.max(pl+14,pl+i*bw+bw/2))}" y="${H-5}" text-anchor="middle" font-size="11" fill="var(--mut)">${esc(fmtD(pts[i].lab))}</text>`}
+  s.innerHTML=o;
+  $('#chartNote').textContent=(weekly?'Weekly averages of logged days.':'Daily totals.')+' Dashed line = your goal. Empty spots are days you didn’t log.';
+}
+function drawCal(all,g){const s=$('#cal'),W=s.clientWidth;if(!W)return;
+  const end=new Date();end.setHours(12,0,0,0);const start=new Date(end);start.setDate(start.getDate()-363-((end.getDay()+6)%7));
+  const c=W/53,gap=Math.max(1,c*.15),top=c*1.6;let o='',lastM=-1;
+  for(let d=new Date(start),i=0;d<=end;d.setDate(d.getDate()+1),i++){const wk=Math.floor(i/7),wd=(d.getDay()+6)%7,k=dkey(d),x=dayInfo(all[k],g);
+    if(d.getDate()<=7&&wd===0&&d.getMonth()!==lastM&&wk<51){lastM=d.getMonth();o+=`<text x="${wk*c}" y="${c}" font-size="${Math.max(9,Math.min(12,c*1.1))}" fill="var(--mut)">${esc(d.toLocaleDateString(undefined,{month:'short'}))}</text>`}
+    const hits=(x.pHit?1:0)+(x.fHit?1:0),f=!x.logged?'var(--line)':hits===2?'var(--fib)':`color-mix(in srgb,var(--fib) ${hits?58:22}%,var(--card))`;
+    o+=`<rect x="${wk*c}" y="${top+wd*c}" width="${c-gap}" height="${c-gap}" rx="${c*.2}" fill="${f}"><title>${esc(fmtD(d))}${x.logged?`: ${r0(x.t.protein)} g protein, ${r0(x.t.fiber)} g fiber, ${r0(x.t.kcal)} kcal`:': not logged'}</title></rect>`}
+  s.setAttribute('viewBox',`0 0 ${W} ${top+7*c}`);s.innerHTML=o}
+function renderMonths(all,g){const rows=[];const now=new Date();
+  for(let i=0;i<12;i++){const m=new Date(now.getFullYear(),now.getMonth()-i,1),pre=m.getFullYear()+'-'+String(m.getMonth()+1).padStart(2,'0');
+    const L=Object.keys(all).filter(k=>k.startsWith(pre)).map(k=>dayInfo(all[k],g)).filter(x=>x.logged);if(!L.length)continue;
+    const a=f=>r0(L.reduce((s,x)=>s+x.t[f],0)/L.length),p=f=>r0(L.filter(f).length/L.length*100)+'%';
+    rows.push(`<tr><td>${esc(m.toLocaleDateString(undefined,{month:'short',year:'2-digit'}))}</td><td>${L.length}</td><td>${a('kcal')}</td><td>${a('protein')}g</td><td>${a('fiber')}g</td><td>${p(x=>x.pHit)}</td><td>${p(x=>x.fHit)}</td></tr>`)}
+  $('#monthsWrap').innerHTML=rows.length?`<div class="card scroll"><table><thead><tr><th>Month</th><th>Days</th><th>kcal</th><th>Protein</th><th>Fiber</th><th>P met</th><th>F met</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`:'<p class="mut">Monthly summaries appear once you log meals.</p>'}
+function renderFoods(docs){const agg={};for(const d of docs)for(const m of d.meals)for(const i of m.items){const k=String(i.name||'').trim().toLowerCase();if(!k)continue;const a=agg[k]||(agg[k]={n:i.name,p:0,f:0,c:0});a.p+=num(i.protein);a.f+=num(i.fiber);a.c++}
+  const list=(f,u,lab,c)=>{const top=Object.values(agg).filter(a=>a[f]>0).sort((a,b)=>b[f]-a[f]).slice(0,6);return `<div class="card"><h3 style="color:${c}">${lab}</h3>${top.length?`<ol>${top.map(a=>`<li>${esc(a.n)} <span class="mut">· ${r0(a[f])} ${u} over ${a.c}×</span></li>`).join('')}</ol>`:'<p class="mut small">Nothing logged in this period.</p>'}</div>`};
+  $('#foods').innerHTML=list('p','g','Top protein sources','var(--pro)')+list('f','g','Top fiber sources','var(--fib)')}
+$('#rangeSeg').onclick=e=>{const b=e.target.closest('button');if(b){range=+b.dataset.r;local.set('range',range);renderHist()}};
+$('#metSeg').onclick=e=>{const b=e.target.closest('button');if(b){metric=b.dataset.m;renderHist()}};
+range=local.get('range')||30;
+const statRO=new ResizeObserver(()=>{if(!$('#v-hist').hidden&&lastDs){drawChart(lastDs,lastG);drawCal(allDays(),goals())}});statRO.observe($('#chart'));
+new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document.body,{childList:true,subtree:true});
+
+/* ---------- navigation ---------- */
+function go(v){for(const s of ['today','goals','hist'])$('#v-'+s).hidden=s!==v;
+  document.querySelectorAll('nav button').forEach(b=>{if(b.dataset.go===v)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+  if(v==='goals'){fillForm();fillAI()}if(v==='hist')renderHist();if(v==='today')renderToday();scrollTo(0,0)}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(b)go(b.dataset.go)});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&dayKey!==today())loadDay()});
+
+/* ---------- start ---------- */
+profile=local.get('profile');day=local.get('d_'+dayKey)||{date:dayKey,meals:[]};renderToday();if(!profile)go('goals');
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+</script>
+</body>
+</html>
