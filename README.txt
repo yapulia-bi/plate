@@ -20,6 +20,9 @@ Open that address in Safari > Share > Add to Home Screen.
 TURN ON PHOTO RECOGNITION
 1. Go to aistudio.google.com, sign in, then choose "Get API key" > Create API key.
 2. In the app: Settings > Photo recognition > paste the key > Test key.
+   The app uses gemini-3.8-flash. If its free daily limit runs out, the app
+   switches to gemini-3.5-flash-lite automatically (same key, separate free
+   allowance) until the limit resets at 9:00 Polish time.
 3. Recommended: in Google Cloud Console > APIs & Services > Credentials,
    edit the key and restrict it to "Websites" = https://YOUR-USERNAME.github.io/*
    so nobody else can use it.

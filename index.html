@@ -150,7 +150,8 @@ label{display:block;font-size:13px;color:var(--mut);margin-bottom:4px}
   <form id="aiForm" class="card form">
     <div class="full"><label for="gkey">Gemini API key</label><input id="gkey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your key"></div>
     <div class="full"><label for="gmodel">Model</label><input id="gmodel" list="models" autocapitalize="off" spellcheck="false" placeholder="gemini-3.8-flash">
-      <datalist id="models"><option value="gemini-3.8-flash"><option value="gemini-3.7-flash"><option value="gemini-3.5-flash-lite"></datalist></div>
+      <datalist id="models"><option value="gemini-3.8-flash"><option value="gemini-3.6-flash"><option value="gemini-3.5-flash-lite"><option value="gemini-3.1-flash-lite"></datalist></div>
+    <p class="full small" id="modelInfo" style="margin:0;color:var(--calT)"></p>
     <div class="full row"><button class="btn pri" type="submit">Save</button><button class="btn" type="button" id="testKey">Test key</button></div>
     <p class="full mut small" id="aiMsg" aria-live="polite" style="margin:0">Get a key at aistudio.google.com → Get API key. The key is stored only on this phone and sent only to Google.<br><br><b>Photos are never saved.</b> A photo is used once for the estimate, then discarded. Only the meal's foods and nutrition numbers are kept. Each request asks Google not to store it.</p>
   </form>
@@ -461,14 +462,58 @@ Reply with ONLY JSON, no prose, in this shape:
 {"meal":"short meal name","items":[{"name":"food","portion":"150 g","kcal":0,"protein":0,"fiber":0,"carbs":0,"fat":0}],"note":"one short sentence on the main assumptions"}
 Numbers are grams except kcal. If there is no food, return {"meal":"","items":[],"note":"No food found."}`;
 async function b64(blob){const buf=new Uint8Array(await blob.arrayBuffer());let s='';for(let i=0;i<buf.length;i+=32768)s+=String.fromCharCode.apply(null,buf.subarray(i,i+32768));return btoa(s)}
+// Automatic backup: when your chosen model has used up its free requests, the app switches to
+// Gemini Flash-Lite (its own, separate free allowance on the same key) until the limit resets.
+const BACKUP='gemini-3.5-flash-lite';let lastModel='';
+function nextReset(){// Google resets daily limits at midnight Pacific time (9:00 in Poland)
+  const now=Date.now(),p={};for(const x of new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric',hourCycle:'h23'}).formatToParts(new Date(now)))p[x.type]=+x.value;
+  const off=Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,p.second)-Math.floor(now/1000)*1000;return Date.UTC(p.year,p.month-1,p.day+1)-off}
+function backupState(){const b=local.get('backup');return b&&b.until>Date.now()&&b.model===(local.get('gmodel')||'gemini-3.8-flash').trim()?b:null}
 async function gemini(prompt,img,signal){
-  const key=local.get('gkey'),model=(local.get('gmodel')||'gemini-3.8-flash').trim();
+  const key=local.get('gkey'),primary=(local.get('gmodel')||'gemini-3.8-flash').trim();
+  let model=backupState()&&primary!==BACKUP?BACKUP:primary;
   const parts=[{text:prompt}];if(img)parts.push({inline_data:{mime_type:img.type||'image/jpeg',data:await b64(img)}});
-  const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',signal,headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json'},store:false})});
-  const j=await r.json().catch(()=>({}));
-  if(!r.ok){const e=new Error('gemini');e.status=r.status;e.msg=j.error&&j.error.message;throw e}
-  return ((j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[]).map(p=>p.text||'').join('');
+  for(let attempt=0;;attempt++){
+    let r;
+    try{r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',signal,headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json'},store:false})})}
+    catch(e){if(e&&e.name==='AbortError')throw e;const n=new Error('network');n.network=true;throw n}
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok){
+      if(r.status===429&&model!==BACKUP){
+        // Daily limit: use the backup until the reset. Per-minute limit: just for the next minute.
+        const daily=/per ?day|PerDay|daily/i.test(JSON.stringify(j));
+        local.set('backup',{model:primary,until:daily?nextReset():Date.now()+60000,daily});model=BACKUP;continue}
+      if(r.status===503||r.status===500){
+        if(attempt<1){await new Promise((ok,no)=>{const t=setTimeout(ok,2000);if(signal)signal.addEventListener('abort',()=>{clearTimeout(t);no(new DOMException('aborted','AbortError'))})});continue}
+        // Still overloaded after a retry: answer with the backup now, and keep using it for 10 minutes.
+        if(model!==BACKUP){local.set('backup',{model:primary,until:Date.now()+10*60000,busy:true});model=BACKUP;continue}}
+      const e=new Error('gemini');e.status=r.status;e.msg=j.error&&j.error.message;e.model=model;throw e}
+    const c=j.candidates&&j.candidates[0];
+    if(!c){const e=new Error('blocked');e.blocked=(j.promptFeedback&&j.promptFeedback.blockReason)||'no answer';throw e}
+    const text=((c.content&&c.content.parts)||[]).map(p=>p.text||'').join('');
+    if(!text&&c.finishReason&&c.finishReason!=='STOP'){const e=new Error('blocked');e.blocked=c.finishReason;throw e}
+    lastModel=model;renderModelInfo();return text;
+  }
 }
+function backupNote(){const b=backupState();if(!b||lastModel!==BACKUP)return '';
+  if(b.busy)return ` (Used the backup model Flash-Lite: ${b.model} is overloaded at Google right now. The app tries ${b.model} again after ${new Date(b.until).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}.)`;
+  return b.daily?` (Used the backup model Flash-Lite: today's ${b.model} limit is reached until ${new Date(b.until).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}.)`:' (Used the backup model Flash-Lite for a moment: too many requests this minute.)'}
+function renderModelInfo(){const el=$('#modelInfo');if(!el)return;const b=backupState();
+  el.textContent=b?`Right now: using backup ${BACKUP}, because ${b.model} ${b.busy?'is overloaded at Google. Trying '+b.model+' again after '+new Date(b.until).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'.':b.daily?'reached its daily free limit. Back to '+b.model+' at '+new Date(b.until).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'.':'hit its per-minute limit. Back within a minute.'}`:`Right now: using ${(local.get('gmodel')||'gemini-3.8-flash').trim()}. If it's overloaded or its free daily limit runs out, the app switches to ${BACKUP} automatically.`}
+// Turns any Gemini failure into a plain explanation, plus Google's own words so the cause is never hidden.
+function geminiError(e){if(!e)return "Something went wrong. Try again.";
+  if(e.network)return navigator.onLine===false?"You're offline. Connect to the internet and try again.":"Couldn't reach Google. Check your internet connection and try again.";
+  if(e.blocked)return `Gemini returned no answer (reason: ${e.blocked}). Try another photo or describe the meal in words.`;
+  const m=String(e.msg||''),g=m?` (Google says: ${m.slice(0,180)})`:'';
+  if(/API key not valid|API_KEY_INVALID|invalid api key/i.test(m))return "Your Gemini API key isn't valid. Copy it again from aistudio.google.com and paste it in Settings."+g;
+  if(/referer|referrer/i.test(m))return "Your API key is restricted to other websites. In Google Cloud > Credentials, allow this app's address (e.g. https://YOUR-USERNAME.github.io/*)."+g;
+  if(/location is not supported|not available in your country/i.test(m))return "Gemini isn't available from your location with this key."+g;
+  if(/has not been used|is disabled|SERVICE_DISABLED/i.test(m))return "The Gemini API isn't turned on for this key's project. Create the key in aistudio.google.com instead."+g;
+  if(e.status===404)return `The model "${e.model}" wasn't found. In Settings, choose gemini-3.8-flash or gemini-3.5-flash-lite.`+g;
+  if(e.status===429)return (e.model===BACKUP?"Both your main model and the backup Flash-Lite have used up their free requests for now.":"You've used up your free Gemini requests for now.")+" The daily limit resets at 9:00 Polish time."+g;
+  if(e.status===500||e.status===503)return (e.model===BACKUP?"Both Gemini 3.8 Flash and the backup Flash-Lite are overloaded at Google right now.":"Google's servers are busy right now.")+" Wait a few minutes and try again."+g;
+  if(e.status===400||e.status===401||e.status===403)return "Gemini rejected the request."+g;
+  return `Gemini error ${e.status||''}`.trim()+'.'+g}
 // A live seconds counter so you can see how long Gemini is taking.
 function ticker(el,label){const t0=Date.now();const draw=()=>{el.innerHTML=`<span class="spin"></span>${label}… ${Math.floor((Date.now()-t0)/1000)} s`};draw();const id=setInterval(draw,1000);return()=>clearInterval(id)}
 let busy=null, sid=0, untick=null;
@@ -488,12 +533,12 @@ $('#anaBtn').onclick=async()=>{
     if(!out||!Array.isArray(out.items)||!out.items.length){$('#status').textContent=out&&out.note?out.note:"Couldn't spot any food. Try another photo or type it in.";cur=[];$('#mName').value='';showEditor();$('#status').textContent=(out&&out.note?String(out.note)+' ':'')+'Search the food list below to add what you ate.';return}
     cur=out.items.map(i=>({name:String(i.name||''),portion:String(i.portion||''),kcal:r0(num(i.kcal)),protein:r0(num(i.protein)*10)/10,fiber:r0(num(i.fiber)*10)/10,carbs:r0(num(i.carbs)),fat:r0(num(i.fat)*10)/10}));
     $('#mName').value=String(out.meal||'');
-    $('#status').textContent=(out.note?String(out.note)+' ':'')+'Check the portions, then add it.';
+    $('#status').textContent=(out.note?String(out.note)+' ':'')+'Check the portions, then add it.'+backupNote();
     showEditor();
   }catch(e){
     if(my!==sid||(e&&e.name==='AbortError'))return;
     if(untick){untick();untick=null}
-    $('#status').textContent=e&&e.timeout?`Gemini took longer than ${e.secs} s, so I stopped it. Tap Estimate to try again, or add foods from the list below.`:e&&e.status===429?'Gemini says too many requests (or your quota is used up). Wait a minute and try again, or type it in.':e&&(e.status===400||e.status===401||e.status===403)?'Gemini rejected the request: '+(e.msg||'check your API key and model in Settings')+'.':e&&e.status===404?'That Gemini model was not found. Pick another model in Settings.':navigator.onLine===false?"You're offline. Type it in for now.":"That didn't work. Try again or type it in.";
+    $('#status').textContent=(e instanceof SyntaxError?"Gemini's answer couldn't be read. Try again.":geminiError(e))+' You can also add foods from the list below.';
     if(!$('#editor').hidden)return;cur=[];showEditor();
   }finally{if(my===sid){busy=null;if(untick){untick();untick=null}$('#anaBtn').hidden=false;$('#stopBtn').hidden=true}}
 };
@@ -745,13 +790,13 @@ function fillForm(){
 }
 
 /* ---------- gemini settings + backup ---------- */
-function fillAI(){$('#gkey').value=local.get('gkey')||'';$('#gmodel').value=local.get('gmodel')||'gemini-3.8-flash'}
-$('#aiForm').onsubmit=e=>{e.preventDefault();local.set('gkey',$('#gkey').value.trim());local.set('gmodel',$('#gmodel').value.trim()||'gemini-3.8-flash');$('#aiMsg').textContent=keyOK()?'Saved. Snap a meal to try it.':'Key removed. Photo estimates are off.'};
+function fillAI(){$('#gkey').value=local.get('gkey')||'';$('#gmodel').value=local.get('gmodel')||'gemini-3.8-flash';renderModelInfo()}
+$('#aiForm').onsubmit=e=>{e.preventDefault();local.set('gkey',$('#gkey').value.trim());local.set('gmodel',$('#gmodel').value.trim()||'gemini-3.8-flash');$('#aiMsg').textContent=keyOK()?'Saved. Snap a meal to try it.':'Key removed. Photo estimates are off.';renderModelInfo()};
 $('#testKey').onclick=async()=>{local.set('gkey',$('#gkey').value.trim());local.set('gmodel',$('#gmodel').value.trim()||'gemini-3.8-flash');
   if(!keyOK()){$('#aiMsg').textContent='Paste a key first.';return}
   $('#aiMsg').innerHTML='<span class="spin"></span>Testing…';
-  try{await gemini('Reply with {"ok":true}',null);$('#aiMsg').textContent='It works. Saved.'}
-  catch(e){$('#aiMsg').textContent='Not working: '+(e.msg||('error '+(e.status||'connecting to Google')))}};
+  try{await gemini('Reply with {"ok":true}',null);$('#aiMsg').textContent=lastModel===BACKUP&&backupState()?`Your key works. ${backupState().model} ${backupState().busy?'is overloaded at Google right now':"has used up today's free requests"}, so the backup ${BACKUP} answered. Saved.`:`It works with ${lastModel}. Saved.`}
+  catch(e){$('#aiMsg').textContent='Not working with model '+(local.get('gmodel')||'gemini-3.8-flash')+'. '+geminiError(e)}};
 async function exportBackup(){const out={app:'plate',v:1,exported:new Date().toString(),data:{}};
   try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('plate:')&&k!=='plate:gkey')out.data[k.slice(6)]=JSON.parse(localStorage.getItem(k))}}catch(e){}
   const name='plate-backup-'+today()+'.json',blob=new Blob([JSON.stringify(out)],{type:'application/json'});
@@ -878,8 +923,8 @@ $('#planForm').onsubmit=async e=>{e.preventDefault();savePrefs();
     if(!Array.isArray(out.days)||!out.days.length)throw new Error('empty');
     plan={scope,made:Date.now(),tip:String(out.tip||''),days:out.days.map(d=>({day:String(d.day||''),meals:(d.meals||[]).map(cleanMeal)})),
       shopping:Array.isArray(out.shopping)?out.shopping.map(s=>({item:String(s.item||''),amount:String(s.amount||''),section:String(s.section||'Other'),done:false})):[]};
-    local.set('plan',plan);$('#planMsg').textContent='';renderPlan();$('#planOut').scrollIntoView({behavior:'smooth'})}
-  catch(err){unt();if(planBusy!==pctl&&!(err&&err.timeout))return;$('#planMsg').textContent=err&&err.name==='AbortError'?'Stopped.':err&&err.timeout?`Gemini took longer than ${err.secs} s, so I stopped it. Try again, or try a shorter plan.`:err&&err.status===429?'Gemini says too many requests. Wait a minute and try again.':err&&err.status?'Gemini error: '+(err.msg||err.status):"Couldn't make a plan this time. Try again."}
+    local.set('plan',plan);$('#planMsg').textContent=backupNote().trim();renderPlan();$('#planOut').scrollIntoView({behavior:'smooth'})}
+  catch(err){unt();if(planBusy!==pctl&&!(err&&err.timeout))return;$('#planMsg').textContent=err&&err.name==='AbortError'?'Stopped.':err&&err.timeout?`Gemini took longer than ${err.secs} s, so I stopped it. Try again, or try a shorter plan.`:err instanceof SyntaxError||(err&&err.message==='empty')?"Gemini's plan couldn't be read. Try again.":geminiError(err)}
   finally{unt();if(planBusy===pctl){planBusy=null;$('#planBtn').hidden=false;$('#planStop').hidden=true}}};
 $('#planStop').onclick=()=>{if(planBusy){planBusy.abort();planBusy=null}$('#planBtn').hidden=false;$('#planStop').hidden=true;$('#planMsg').textContent='Stopped.'};
 function renderPlan(){const o=$('#planOut');if(!plan||!plan.days){o.innerHTML='';return}
@@ -905,7 +950,7 @@ $('#planOut').addEventListener('click',async e=>{
       const out=JSON.parse((await gemini(`Suggest ONE different ${m.slot||'meal'} to replace "${m.name}" in a meal plan. Keep nutrition close: about ${m.kcal} kcal, at least ${m.protein} g protein, at least ${m.fiber} g fiber. Diet: ${p.pDiet||'no restrictions'}. Must avoid: ${p.pAvoid||'nothing'}. Likes: ${p.pLike||'no preference'}. Cooking time: ${p.pTime||'moderate'}. Don't repeat these dishes: ${others}. Use metric units and accurate values.
 Reply with ONLY JSON: {"slot":"${m.slot}","name":"","description":"one sentence","ingredients":["…"],"kcal":0,"protein":0,"fiber":0,"carbs":0,"fat":0}`,null,ctl.signal,'plan')).match(/\{[\s\S]*\}/)[0]);
       if(swaps[key]!==ctl)return;delete swaps[key];plan.days[di].meals[mi]=cleanMeal(out);local.set('plan',plan);renderPlan()}
-    catch(err){if(swaps[key]!==ctl)return;delete swaps[key];sw.textContent=err&&err.timeout?'Took too long, try again':'Swap failed, try again'}}
+    catch(err){if(swaps[key]!==ctl)return;delete swaps[key];sw.textContent='Swap failed, try again';$('#planMsg').textContent=geminiError(err)}}
   if(cp){const txt=plan.shopping.filter(s=>!s.done).map(s=>`- ${s.item}${s.amount?' ('+s.amount+')':''}`).join('\n');
     try{await navigator.clipboard.writeText(txt);cp.textContent='Copied'}catch(err){cp.textContent="Can't copy here"}}
 });
@@ -930,6 +975,8 @@ $('#bkLater').onclick=()=>{local.set('bkSnooze',Date.now()+3*864e5);$('#bkBanner
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persisted().then(p=>p||navigator.storage.persist()).catch(()=>{})}catch(e){}
 
 /* ---------- start ---------- */
+// An earlier version suggested a model name that doesn't exist; correct it if it was picked.
+if(local.get('gmodel')==='gemini-3.7-flash')local.set('gmodel','gemini-3.8-flash');
 profile=local.get('profile');day=local.get('d_'+dayKey)||{date:dayKey,meals:[]};renderToday();renderBackupInfo();if(!profile)go('goals');
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
