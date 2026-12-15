@@ -26,6 +26,12 @@ TURN ON PHOTO RECOGNITION
 
 YOUR DATA
 Goals and meals are stored only on your phone, inside the home-screen app.
+Adding food without a photo: tap "Type it in" and search the built-in list of
+~150 common foods (English or Polish names), foods you've logged before, or
+packaged products online (Open Food Facts). Change the grams and the
+nutrition updates automatically.
+The Plan tab suggests meal plans (rest of today, tomorrow or 7 days) that fit
+your protein, fiber and calorie goals, with a shopping list for the week.
 The Stats tab keeps a full year (and more): averages, goal hit rates, streaks,
 a year calendar, monthly summaries and your top protein and fiber foods.
 Use Settings > Export backup now and then. Your API key is never included in backups.
