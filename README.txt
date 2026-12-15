@@ -26,6 +26,9 @@ TURN ON PHOTO RECOGNITION
 
 YOUR DATA
 Goals and meals are stored only on your phone, inside the home-screen app.
+The Logs tab shows today's rings and meals. Tap the days at the top, use the
+arrows, or swipe the rings sideways to see earlier days (meals you add then are
+logged on that day).
 Adding food without a photo: tap "Type it in" and search the built-in list of
 ~150 common foods (English or Polish names), foods you've logged before, or
 packaged products online (Open Food Facts). Change the grams and the
@@ -38,3 +41,19 @@ Use Settings > Export backup now and then. Your API key is never included in bac
 Photos are never saved: not in the app, not in backups. A photo is sent once to
 Google's Gemini API when you tap "Estimate", with storage turned off for the
 request, then discarded. Only the meal's foods and nutrition numbers are kept.
+
+UPDATING THE APP SAFELY (your data and goals are kept)
+- Your goals and meals are stored on your phone, not in these files. Uploading
+  new versions of index.html etc. to GitHub never changes or deletes them.
+- Always update by uploading the new files to the same GitHub repository. Keep
+  the same address (https://YOUR-USERNAME.github.io/plate/): data belongs to
+  that address.
+- Do NOT delete the Plate icon from your home screen to update: on iPhone,
+  removing a home-screen web app can erase the data stored inside it. If you
+  ever need to (for example for a new icon), first use Settings > Export backup,
+  then add the app again and use Import backup.
+- The home-screen app and a Safari tab keep separate data. Always open Plate
+  from the home-screen icon.
+- Import backup only adds missing meals and settings; it never replaces what
+  you already have, so it's safe to import an older backup.
+- The app reminds you to back up every 2 weeks once you've logged a few days.
