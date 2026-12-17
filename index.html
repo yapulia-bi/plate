@@ -148,7 +148,7 @@ label{display:block;font-size:13px;color:var(--mut);margin-bottom:4px}
   </form>
   <h2 style="margin:24px 0 10px">Photo recognition (Gemini)</h2>
   <form id="aiForm" class="card form">
-    <div class="full"><label for="gkey">Gemini API key</label><input id="gkey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your key"></div>
+    <div class="full"><label for="gkey">Gemini API key</label><div style="display:flex;gap:6px"><input id="gkey" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste your key"><button class="btn" type="button" id="showKey" style="flex:none">Show</button></div></div>
     <div class="full"><label for="gmodel">Model</label><input id="gmodel" list="models" autocapitalize="off" spellcheck="false" placeholder="gemini-3.8-flash">
       <datalist id="models"><option value="gemini-3.8-flash"><option value="gemini-3.6-flash"><option value="gemini-3.5-flash-lite"><option value="gemini-3.1-flash-lite"></datalist></div>
     <p class="full small" id="modelInfo" style="margin:0;color:var(--calT)"></p>
@@ -462,6 +462,9 @@ Reply with ONLY JSON, no prose, in this shape:
 {"meal":"short meal name","items":[{"name":"food","portion":"150 g","kcal":0,"protein":0,"fiber":0,"carbs":0,"fat":0}],"note":"one short sentence on the main assumptions"}
 Numbers are grams except kcal. If there is no food, return {"meal":"","items":[],"note":"No food found."}`;
 async function b64(blob){const buf=new Uint8Array(await blob.arrayBuffer());let s='';for(let i=0;i<buf.length;i+=32768)s+=String.fromCharCode.apply(null,buf.subarray(i,i+32768));return btoa(s)}
+// API keys only contain plain visible characters. Copying on a phone can add invisible ones, or turn "-" into a
+// typographic dash; browsers then refuse to send the request at all. This puts the key back to what Google issued.
+function cleanKey(k){return String(k||'').replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g,'-').replace(/[^\x21-\x7E]/g,'')}
 // Automatic backup: when your chosen model has used up its free requests, the app switches to
 // Gemini Flash-Lite (its own, separate free allowance on the same key) until the limit resets.
 const BACKUP='gemini-3.5-flash-lite';let lastModel='';
@@ -470,13 +473,13 @@ function nextReset(){// Google resets daily limits at midnight Pacific time (9:0
   const off=Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,p.second)-Math.floor(now/1000)*1000;return Date.UTC(p.year,p.month-1,p.day+1)-off}
 function backupState(){const b=local.get('backup');return b&&b.until>Date.now()&&b.model===(local.get('gmodel')||'gemini-3.8-flash').trim()?b:null}
 async function gemini(prompt,img,signal){
-  const key=local.get('gkey'),primary=(local.get('gmodel')||'gemini-3.8-flash').trim();
+  const key=cleanKey(local.get('gkey')),primary=(local.get('gmodel')||'gemini-3.8-flash').trim();
   let model=backupState()&&primary!==BACKUP?BACKUP:primary;
   const parts=[{text:prompt}];if(img)parts.push({inline_data:{mime_type:img.type||'image/jpeg',data:await b64(img)}});
   for(let attempt=0;;attempt++){
     let r;
     try{r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',signal,headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json'},store:false})})}
-    catch(e){if(e&&e.name==='AbortError')throw e;const n=new Error('network');n.network=true;throw n}
+    catch(e){if(e&&e.name==='AbortError')throw e;const n=new Error('network');n.network=true;n.detail=String((e&&e.message)||e||'');throw n}
     const j=await r.json().catch(()=>({}));
     if(!r.ok){
       if(r.status===429&&model!==BACKUP){
@@ -502,7 +505,10 @@ function renderModelInfo(){const el=$('#modelInfo');if(!el)return;const b=backup
   el.textContent=b?`Right now: using backup ${BACKUP}, because ${b.model} ${b.busy?'is overloaded at Google. Trying '+b.model+' again after '+new Date(b.until).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'.':b.daily?'reached its daily free limit. Back to '+b.model+' at '+new Date(b.until).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'.':'hit its per-minute limit. Back within a minute.'}`:`Right now: using ${(local.get('gmodel')||'gemini-3.8-flash').trim()}. If it's overloaded or its free daily limit runs out, the app switches to ${BACKUP} automatically.`}
 // Turns any Gemini failure into a plain explanation, plus Google's own words so the cause is never hidden.
 function geminiError(e){if(!e)return "Something went wrong. Try again.";
-  if(e.network)return navigator.onLine===false?"You're offline. Connect to the internet and try again.":"Couldn't reach Google. Check your internet connection and try again.";
+  if(e.network){
+    if(navigator.onLine===false)return "You're offline. Connect to the internet and try again.";
+    if(location.protocol==='file:'||location.origin==='null')return "Plate is opened from a file inside a viewer app, which isn't letting it use the internet. Open Plate from its web address (your GitHub Pages link) instead, or allow network access in the viewer app's settings."+(e.detail?` (Details: ${e.detail})`:'');
+    return "The request to Google couldn't be sent, although your phone seems to be online. Common causes: a content blocker, VPN or ad-blocking DNS blocking generativelanguage.googleapis.com, or Safari's Lockdown Mode. Try turning them off for a moment, or switch between Wi-Fi and mobile data."+(e.detail?` (Details: ${e.detail})`:'');}
   if(e.blocked)return `Gemini returned no answer (reason: ${e.blocked}). Try another photo or describe the meal in words.`;
   const m=String(e.msg||''),g=m?` (Google says: ${m.slice(0,180)})`:'';
   if(/API key not valid|API_KEY_INVALID|invalid api key/i.test(m))return "Your Gemini API key isn't valid. Copy it again from aistudio.google.com and paste it in Settings."+g;
@@ -791,12 +797,15 @@ function fillForm(){
 
 /* ---------- gemini settings + backup ---------- */
 function fillAI(){$('#gkey').value=local.get('gkey')||'';$('#gmodel').value=local.get('gmodel')||'gemini-3.8-flash';renderModelInfo()}
-$('#aiForm').onsubmit=e=>{e.preventDefault();local.set('gkey',$('#gkey').value.trim());local.set('gmodel',$('#gmodel').value.trim()||'gemini-3.8-flash');$('#aiMsg').textContent=keyOK()?'Saved. Snap a meal to try it.':'Key removed. Photo estimates are off.';renderModelInfo()};
-$('#testKey').onclick=async()=>{local.set('gkey',$('#gkey').value.trim());local.set('gmodel',$('#gmodel').value.trim()||'gemini-3.8-flash');
+function saveKey(){const raw=$('#gkey').value,k=cleanKey(raw);local.set('gkey',k);$('#gkey').value=k;return raw.trim()!==k}
+function keyInfo(){const k=cleanKey(local.get('gkey'));return k?`Key saved: starts with "${k.slice(0,4)}", ends with "${k.slice(-4)}", ${k.length} characters.`:''}
+$('#showKey').onclick=()=>{const i=$('#gkey');i.type=i.type==='password'?'text':'password';$('#showKey').textContent=i.type==='password'?'Show':'Hide'};
+$('#aiForm').onsubmit=e=>{e.preventDefault();const fixed=saveKey();local.set('gmodel',$('#gmodel').value.trim()||'gemini-3.8-flash');$('#aiMsg').textContent=(fixed?'I removed invisible or unusual characters that came along when the key was copied. ':'')+(keyOK()?'Saved. Snap a meal to try it. '+keyInfo():'Key removed. Photo estimates are off.');renderModelInfo()};
+$('#testKey').onclick=async()=>{const fixed=saveKey();local.set('gmodel',$('#gmodel').value.trim()||'gemini-3.8-flash');
   if(!keyOK()){$('#aiMsg').textContent='Paste a key first.';return}
   $('#aiMsg').innerHTML='<span class="spin"></span>Testing…';
-  try{await gemini('Reply with {"ok":true}',null);$('#aiMsg').textContent=lastModel===BACKUP&&backupState()?`Your key works. ${backupState().model} ${backupState().busy?'is overloaded at Google right now':"has used up today's free requests"}, so the backup ${BACKUP} answered. Saved.`:`It works with ${lastModel}. Saved.`}
-  catch(e){$('#aiMsg').textContent='Not working with model '+(local.get('gmodel')||'gemini-3.8-flash')+'. '+geminiError(e)}};
+  try{await gemini('Reply with {"ok":true}',null);$('#aiMsg').textContent=lastModel===BACKUP&&backupState()?`Your key works. ${backupState().model} ${backupState().busy?'is overloaded at Google right now':"has used up today's free requests"}, so the backup ${BACKUP} answered. Saved.`:`It works with ${lastModel}. Saved.`;if(fixed)$('#aiMsg').textContent='I removed invisible or unusual characters that came along when the key was copied. '+$('#aiMsg').textContent}
+  catch(e){$('#aiMsg').textContent=(fixed?'I removed invisible or unusual characters that came along when the key was copied. ':'')+'Not working with model '+(local.get('gmodel')||'gemini-3.8-flash')+'. '+geminiError(e)+' '+keyInfo()}};
 async function exportBackup(){const out={app:'plate',v:1,exported:new Date().toString(),data:{}};
   try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('plate:')&&k!=='plate:gkey')out.data[k.slice(6)]=JSON.parse(localStorage.getItem(k))}}catch(e){}
   const name='plate-backup-'+today()+'.json',blob=new Blob([JSON.stringify(out)],{type:'application/json'});
@@ -977,6 +986,8 @@ try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persisted(
 /* ---------- start ---------- */
 // An earlier version suggested a model name that doesn't exist; correct it if it was picked.
 if(local.get('gmodel')==='gemini-3.7-flash')local.set('gmodel','gemini-3.8-flash');
+// Clean a key that was saved with invisible characters by an earlier version.
+{const k=local.get('gkey');if(k&&cleanKey(k)!==k)local.set('gkey',cleanKey(k))}
 profile=local.get('profile');day=local.get('d_'+dayKey)||{date:dayKey,meals:[]};renderToday();renderBackupInfo();if(!profile)go('goals');
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
