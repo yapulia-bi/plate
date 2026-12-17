@@ -33,7 +33,7 @@ The Logs tab shows today's rings and meals. Tap the days at the top, use the
 arrows, or swipe the rings sideways to see earlier days (meals you add then are
 logged on that day).
 Adding food without a photo: tap "Type it in" and search the built-in list of
-~150 common foods (English or Polish names), foods you've logged before, or
+~150 common foods (English, Polish, Russian or Croatian names), foods you've logged before, or
 packaged products online (Open Food Facts). Change the grams and the
 nutrition updates automatically.
 The Plan tab suggests meal plans (rest of today, tomorrow or 7 days) that fit
